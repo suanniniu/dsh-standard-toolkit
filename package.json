@@ -1,0 +1,32 @@
+{
+  "name": "dsh-standard-toolkit",
+  "version": "1.0.0",
+  "description": "dsh 标准工具插件（Standard ToolKit）：工具管家。平时工具不占位，会话中按需自动匹配加载，用完自动收走。含暂存区、雷达索引、白名单遮罩、load_tool / register_new_tool、pre-step 自动匹配、会话生命周期管理。",
+  "type": "module",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js"
+  },
+  "scripts": {
+    "test": "node tests/verify.mjs && node tests/verify-register.mjs && node tests/demo-closed-loop.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "dsh",
+    "deepseek-harness",
+    "cordis",
+    "plugin",
+    "toolbox",
+    "toolkit",
+    "agent",
+    "tools"
+  ],
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/<your-github>/dsh-standard-toolkit.git"
+  },
+  "private": false
+}
