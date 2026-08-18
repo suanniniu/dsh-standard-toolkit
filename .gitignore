@@ -17,3 +17,10 @@ Thumbs.db
 # Backup
 *.bak
 *.bak_*
+
+# 凭据/配置（防误提交）
+config/
+*_cookies.json
+*_cookie.json
+*.env
+.env*
