@@ -1,0 +1,11 @@
+# dsh-standard-toolkit — bundle patch layer
+#
+# 声明为 Cordis loader 入口。配合 package.json 的 `dsh.bundle.patch`
+# 字段，本包即为标准 DSH Profile Bundle：通过 `dsh plugin --profile <p>
+# add dsh-standard-toolkit` 或插件市场安装时自动挂载，无需手改
+# cordis.yml。
+#
+# insert 条目格式与官方样例一致（id=配置行键, name=loader 可解析的包名）。
+- insert:
+    - id: dsh-standard-toolkit
+      name: dsh-standard-toolkit
