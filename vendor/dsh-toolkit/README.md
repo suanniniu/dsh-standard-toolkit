@@ -1,8 +1,9 @@
 # vendor/dsh-toolkit — 第三方工具源码（vendored）
 
 本目录是 [omdsh-dev/dsh-toolkit](https://github.com/omdsh-dev/dsh-toolkit)
-（MIT License，Copyright (c) 2026 whiteicey）的**只读源码副本**，仅供本插件
-内部 `toolbox/*/*.js` 包装器 import 使用，不随包发布、不参与构建。
+（MIT License，Copyright (c) 2026 whiteicey）的**只读源码副本**，供本插件
+内部 `toolbox/*/*.js` 包装器 import 使用。**随 npm 包发布**（包装器以相对路径
+加载，缺少本目录包会无法注册对应工具），不参与构建。
 
 - **来源**: https://github.com/omdsh-dev/dsh-toolkit
 - **许可**: MIT —— 见本目录 `LICENSE`（上游版权声明按 MIT 要求保留）

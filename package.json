@@ -12,6 +12,15 @@
   "exports": {
     ".": "./index.js"
   },
+  "files": [
+    "index.js",
+    "hooks/",
+    "toolbox/",
+    "vendor/",
+    "docs/",
+    "README.md",
+    "LICENSE"
+  ],
   "scripts": {
     "test": "node tests/verify.mjs && node tests/verify-register.mjs && node tests/demo-closed-loop.mjs"
   },
