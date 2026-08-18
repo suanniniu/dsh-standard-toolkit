@@ -5,17 +5,16 @@ export default {
   "parameters": {
     "properties": {
       "date1": {
-        "description": "第一个日期，格式 YYYY-MM-DD，如 2026-08-01",
+        "description": "第一个日期，格式 YYYY-MM-DD 或 \"today\"，如 2026-08-01",
         "type": "string"
       },
       "date2": {
-        "description": "第二个日期，格式 YYYY-MM-DD，如 2026-08-16",
+        "description": "第二个日期，格式 YYYY-MM-DD 或 \"today\"，如 2026-08-16（默认为今天）",
         "type": "string"
       }
     },
     "required": [
-      "date1",
-      "date2"
+      "date1"
     ],
     "type": "object"
   },
@@ -60,11 +59,16 @@ export default {
   "execute": async function anonymous(args,exec
 ) {
 return (async (args, exec) => {
+  const today = new Date().toISOString().slice(0, 10);
+  const parseDate = (input) => {
+    if (!input || input.toLowerCase() === 'today') return today;
+    return String(input).trim();
+  };
+  const d1 = parseDate(args.date1);
+  const d2 = parseDate(args.date2);
   const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
-  const d1 = String(args.date1 || '').trim();
-  const d2 = String(args.date2 || '').trim();
   if (!DATE_RE.test(d1) || !DATE_RE.test(d2)) {
-    return { ok: false, error: '日期格式应为 YYYY-MM-DD，例如 2026-08-01，请检查输入' };
+    return { ok: false, error: '日期格式应为 YYYY-MM-DD 或 "today"，例如 2026-08-01，请检查输入' };
   }
   const valid = (y, m, d) => {
     const dt = new Date(Date.UTC(y, m - 1, d));

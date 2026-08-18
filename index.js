@@ -428,13 +428,20 @@ export async function apply(ctx, config) {
     const out = []
     for (const key of byName.values()) {
       const e = stash.get(key)
-      if (e) out.push({ name: e.name, type: e.type, schema: e.schema })
+      if (e) out.push({ name: e.name, type: e.type, schema: e.schema, path: e.path })
     }
     for (const e of globalIndex.values()) {
       const gs = globalSchemas.get(e.name)
-      out.push({ name: e.name, type: e.type, schema: gs ?? { name: e.name } })
+      out.push({ name: e.name, type: e.type, schema: gs ?? { name: e.name }, path: undefined })
     }
     return out
+  }
+
+  /** 名录文档渲染专用：实时过滤「源文件已被删除」的暂存工具（全局预置工具无 path，恒保留）。
+   *  名录 section 以 text provider 形式注入系统提示，每次装配现渲染 →
+   *  删除/新增工具文件后，下一轮系统提示的名录即跟随文件状态，无需重启 runtime、无需重注 section。 */
+  function catalogEntriesLive() {
+    return catalogEntries().filter((e) => !e.path || existsSync(e.path))
   }
 
   function ensureSessionSetup(agent) {
@@ -684,22 +691,20 @@ export async function apply(ctx, config) {
     }
 
     // 3) 注入工具名录 section（模型预知“有哪些工具可调取”，极简信息，随会话销毁回收）
-    //    优先 agent.ctx（scoped，天然随会话销毁）；不可用时降级全局注册（仅一次）
+    //    text 用 provider 函数：每次装配现渲染 catalogEntriesLive() →
+    //    删除/新增工具后名录即时跟随文件状态（不依赖重注/重启）
     try {
-      const text = buildCatalogText(catalogEntries())
-      if (text) {
-        const section = { name: 'standard-toolkit:catalog', order: 1000, text }
-        let catalogDisposer = null
-        if (agentCtx.systemPrompt && typeof agentCtx.systemPrompt.section === 'function') {
-          catalogDisposer = agentCtx.systemPrompt.section(section)
-        } else if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function' && !catalogGlobalRegistered) {
-          catalogDisposer = ctx.systemPrompt.section(section)
-          catalogGlobalRegistered = true
-        }
-        if (typeof catalogDisposer === 'function') {
-          rec.registered.add(catalogDisposer)
-          logger.info(`[standard-toolkit] 会话 ${id} 已注入工具名录（${catalogEntries().length} 项）`)
-        }
+      const section = { name: 'standard-toolkit:catalog', order: 1000, text: () => buildCatalogText(catalogEntriesLive()) }
+      let catalogDisposer = null
+      if (agentCtx.systemPrompt && typeof agentCtx.systemPrompt.section === 'function') {
+        catalogDisposer = agentCtx.systemPrompt.section(section)
+      } else if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function' && !catalogGlobalRegistered) {
+        catalogDisposer = ctx.systemPrompt.section(section)
+        catalogGlobalRegistered = true
+      }
+      if (typeof catalogDisposer === 'function') {
+        rec.registered.add(catalogDisposer)
+        logger.info(`[standard-toolkit] 会话 ${id} 已注入工具名录（动态渲染，${catalogEntriesLive().length} 项）`)
       }
     } catch (e) {
       logger.warn(`[standard-toolkit] 会话 ${id} 注入工具名录失败：${e instanceof Error ? e.message : e}`)
