@@ -24,3 +24,6 @@ config/
 *_cookie.json
 *.env
 .env*
+
+# 本地专用工具(不进公开仓库)
+toolbox/media/bili_summary.js
