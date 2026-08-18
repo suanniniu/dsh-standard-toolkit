@@ -3,7 +3,6 @@
 import { vetTool, typeOfTool, runSmoke, runStashSmoke, buildCatalogText, catalogLine, oneLineDescription, CORE_ALLOW } from '../index.js'
 import customEchoDef from '../toolbox/custom/custom-example.js'
 import mediaInfoDef from '../toolbox/media/image-info.js'
-import biliSummaryDef from '../toolbox/media/bili_summary.js'
 
 let pass = 0
 let fail = 0
@@ -35,12 +34,8 @@ const v1 = vetTool(customEchoDef, { path: 'toolbox/custom/custom-example.js', ca
 assert('custom_echo 通过审查', v1.ok === true, JSON.stringify(v1.errors))
 const v2 = vetTool(mediaInfoDef, { path: 'toolbox/media/image-info.js', category: 'media' })
 assert('media_image_info 通过审查', v2.ok === true, JSON.stringify(v2.errors))
-const vb = vetTool(biliSummaryDef, { path: 'toolbox/media/bili_summary.js', category: 'media' })
-assert('bili_summary 通过审查', vb.ok === true, JSON.stringify(vb.errors))
-const sb = await runStashSmoke(biliSummaryDef, biliSummaryDef.metadata)
-assert('bili_summary 通过入库冒烟（环境就绪）', sb.ok === true, JSON.stringify(sb))
-assert('bili_summary 分类 → media', typeOfTool('bili_summary', 'media') === 'media')
-assert('bili_summary 触发词含口语词', Array.isArray(biliSummaryDef.metadata.triggerKeywords) && biliSummaryDef.metadata.triggerKeywords.includes('B站'))
+assert('media_image_info 分类 → media', typeOfTool('media_image_info', 'media') === 'media')
+assert('media_image_info 依赖声明为外部命令', Array.isArray(mediaInfoDef.metadata?.dependencies) && mediaInfoDef.metadata.dependencies.length > 0)
 
 // 坏工具：execute 访问未注入服务 bash
 const badDef = {

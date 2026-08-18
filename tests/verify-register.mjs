@@ -78,7 +78,7 @@ try {
 }
 
 console.log('== 5. inferCategory：自动分类 ==')
-assert('media 类型 → media', inferCategory('bili_summary', undefined) === 'media' || inferCategory('bili_summary', undefined) === 'custom' || inferCategory('bili_summary', undefined) === 'other')
+assert('calculator 归类有效', inferCategory('calculator', undefined) === 'custom')
 assert('显式分类优先', inferCategory('anything', 'system') === 'system')
 assert('未知名 → custom 兜底', inferCategory('zzz_unknown_x', undefined) === 'custom')
 

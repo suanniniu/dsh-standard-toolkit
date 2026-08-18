@@ -529,7 +529,7 @@ export async function apply(ctx, config) {
       parameters: {
         type: 'object',
         properties: {
-          name: { type: 'string', description: '工具名（snake_case，如 bili_summary）' },
+          name: { type: 'string', description: '工具名（snake_case，如 calculator）' },
           description: { type: 'string', description: '一句话说明（名录披露与自动匹配用）' },
           parameters: { type: 'object', description: '入参 JSON Schema（{type, properties, required}）' },
           output: { type: 'object', description: '输出定义（{schema, render?}），缺省宽松 schema' },

@@ -10,34 +10,38 @@ import createMatchHook, { matchTool, candidatesFromStash } from '../hooks/match.
 
 const tmp = await mkdtemp(join(tmpdir(), 'stk-demo-'))
 console.log('━'.repeat(56))
-console.log('【会话A】agent 自制工具（模拟 LLM 生成的 bili_summary_lite 定义）\n')
+console.log('【会话A】agent 自制工具（模拟 LLM 生成的 calculator 定义）\n')
 
 // —— 1. agent "自制"的工具定义（execute 为 LLM 生成的源码字符串）——
-const name = 'bili_summary_lite'
+const name = 'calculator'
 const executeSrc = `
 async (args, exec) => {
-  // 演示版：真实版本会调 B站 API + Whisper + LLM（bili-summary 项目）
-  const bvid = String(args.bvid ?? '').trim()
-  if (!/^BV[0-9A-Za-z]{10}$/.test(bvid)) return { ok: false, reason: 'BV号格式不正确: ' + bvid }
-  return { ok: true, bvid, title: '小米澎程N90 多车空间体验（模拟）', summary: '演示：已生成内容摘要/评论分析/独立见解，详见报告文件。' }
+  // 演示版：通用计算器（a + b）
+  const a = Number(args.a ?? 0)
+  const b = Number(args.b ?? 0)
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return { ok: false, reason: '参数必须是数字: ' + JSON.stringify(args) }
+  return { ok: true, a, b, result: a + b }
 }`
 const def = {
   name,
-  description: '搜索总结B站视频：采集元数据/评论/字幕，语音转文字后用 LLM 生成摘要与见解',
+  description: '通用计算器：两数相加（演示用，真实版本支持四则运算/表达式求值）',
   parameters: {
     type: 'object',
-    properties: { bvid: { type: 'string', description: 'B站视频 BV 号或完整 URL' } },
-    required: ['bvid'],
+    properties: {
+      a: { type: 'number', description: '第一个数' },
+      b: { type: 'number', description: '第二个数' },
+    },
+    required: ['a', 'b'],
     additionalProperties: false,
   },
   output: { schema: { type: 'object', additionalProperties: true, properties: {} } },
   execute: toAsyncFunction(executeSrc),
   metadata: {
-    // 触发词须贴近用户口语：说"总结这个B站视频" → 命中 B站+视频+总结 ≥2 即触发
-    triggerKeywords: ['B站', '视频', '哔哩哔哩', '总结', '视频内容'],
-    strongKeywords: ['bili_summary', 'bili_summary_lite'],
+    // 触发词须贴近用户口语：说"算一下" → 命中 计算/算一下 ≥1 即可触发
+    triggerKeywords: ['计算', '算一下', '加', '算术', '数学'],
+    strongKeywords: ['calculator', 'calc'],
     dependencies: [],
-    smoke: { bvid: 'BV1dT386uEhi' },
+    smoke: { a: 20, b: 22 },
   },
 }
 
@@ -77,16 +81,20 @@ for (const f of files.filter((x) => x.endsWith('.js'))) {
 }
 
 // —— 5. 用户说话 → pre-step 自动匹配（matchTool 规则：strong×1 或 trigger×2）——
-const userSay = '帮我总结这个B站视频的内容，看看评论都在说什么 BV1dT386uEhi'
+const userSay = '帮我算一下 128 加 64 等于多少'
 const candidates = candidatesFromStash(stash)
 const hits = matchTool(userSay, candidates)
 console.log(`  [匹配] 用户说：「${userSay}」`)
 console.log(`  [匹配] 命中工具: ${hits.length ? hits.join(', ') : '无'} ${hits.length ? '✅ 自动加载' : '❌'}`)
 
 // —— 6. 调用工具（模拟 tryRegister 后由模型调用）——
-if (hits.includes(name)) {
+if (!hits.includes(name)) {
+  console.error(`❌ 未命中 ${name}，闭环不成立`)
+  process.exit(1)
+}
+{
   const entry = stash.get(byName.get(name))
-  const result = await entry.schema.execute({ bvid: 'BV1dT386uEhi' }, { agent: { id: 'session-B' } })
+  const result = await entry.schema.execute({ a: 128, b: 64 }, { agent: { id: 'session-B' } })
   console.log(`  [调用] ${name} 执行结果: ${JSON.stringify(result)}`)
 }
 
