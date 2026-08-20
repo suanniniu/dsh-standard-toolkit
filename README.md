@@ -87,7 +87,8 @@ cd dsh-standard-toolkit && npm test   # 或 node tests/verify.mjs
 ```
 
 - `verify.mjs`：分类/审查/冒烟/名录逻辑
-- `verify-register.mjs`：register_new_tool 闭环（临时目录，不污染 toolbox）
+- `verify-register.mjs`：register_new_tool 闭环（临时目录 + v2.6 feedback/intent/归一化/危险全局）
+- `verify-live.mjs`：真机路径——挂载真实插件 apply 驱动会话，直接调用真实 `register_new_tool.execute`
 - `demo-closed-loop.mjs`：会话A自制 → 会话B自动匹配 → 调用端到端演示
 
 ## 文档

@@ -122,41 +122,132 @@ const KNOWN_SERVICES = new Set([
 ])
 
 /**
+ * 归一化 parameters 入参声明：兼容官方 defineTool 的「扁平形式」。
+ * 扁平形式 = `{ 参数名: {type,description}, … }`（每个值是属性描述）；权威形式 = `{type:'object', properties, required}`。
+ * 归一化仅产出规范形式（不改原对象）：类型/字段齐全时原样通过（normalized:false），扁平形式自动包一层（normalized:true）。
+ * 属性级 `required:true`（官方约定）会提取到顶层 required 数组，并从属性描述中剥离。
+ * @returns {{params: object, normalized: boolean}}
+ */
+export function normalizeParameters(params) {
+  if (params && typeof params === 'object' && !Array.isArray(params) && params.type === 'object' && params.properties && typeof params.properties === 'object') {
+    return { params, normalized: false }
+  }
+  if (params && typeof params === 'object' && !Array.isArray(params) && !('properties' in params)) {
+    const props = {}
+    const required = []
+    let looksFlat = false
+    for (const [k, v] of Object.entries(params)) {
+      if (v && typeof v === 'object' && typeof v.type === 'string') {
+        looksFlat = true
+        const { required: req, ...rest } = v
+        props[k] = rest
+        if (req === true) required.push(k)
+      } else {
+        return { params, normalized: false } // 含未知结构 → 不强行归一化
+      }
+    }
+    if (looksFlat) {
+      const out = { type: 'object', properties: props, additionalProperties: false }
+      if (required.length) out.required = required
+      return { params: out, normalized: true }
+    }
+  }
+  return { params, normalized: false }
+}
+
+/** 从意图文本派生 snake_case 工具名：含 ASCII 字母则清洗；纯中文/无字母回退为带时间戳的占位名。 */
+export function deriveSnakeName(intent) {
+  const s = String(intent || '').toLowerCase()
+  const ascii = s.replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '')
+  if (ascii) return ascii.slice(0, 40)
+  return `stk_tool_${Date.now().toString(36)}`
+}
+
+/**
+ * intent 骨架脚手架：给定一句话意图，产出一个「能过 vetTool 的最小可运行骨架」。
+ * 目的：让模型从填格式的负担中解放，先拿骨架（dryRun）迭代成正式实现。
+ * 缺省的 execute 为透传 stub（不访问任何服务，天然过审查）。
+ * @returns {{name, description, parameters, output, execute: string}}
+ */
+export function scaffoldFromIntent(intent, provided = {}) {
+  return {
+    name: String(provided.name || '').trim() || deriveSnakeName(intent),
+    description:
+      String(provided.description || '').trim() ||
+      (intent ? String(intent).trim() : `${provided.name || 'tool'}（register_new_tool 现场创建）`),
+    parameters:
+      provided.parameters && typeof provided.parameters === 'object'
+        ? provided.parameters
+        : { type: 'object', properties: {}, additionalProperties: false },
+    output:
+      provided.output && typeof provided.output === 'object'
+        ? provided.output
+        : { schema: { type: 'object', additionalProperties: true, properties: {} } },
+    execute: provided.execute && typeof provided.execute === 'string' ? provided.execute : `async (args, exec) => ({ ok: true, ...(args || {}) })`,
+  }
+}
+
+/**
  * 静态审查一个工具定义。
  * @param {object} def 工具定义（name/description/parameters/output/execute/metadata…）
  * @param {{path?: string, category?: string}} ctx0
- * @returns {{ok: boolean, errors: string[], warnings: string[]}}
+ * @returns {{ok: boolean, errors: string[], warnings: string[], feedback: FeedbackItem[]}}
+ *   其中 errors/warnings 为 messages 派生数组（向后兼容），feedback 为结构化可修建议：
+ *   FeedbackItem = {severity, code, field, message, hint}。
  */
 export function vetTool(def, ctx0 = {}) {
+  const feedback = []
   const errors = []
   const warnings = []
   const where = ctx0.path ? ` ${ctx0.path}` : ` ${def?.name ?? '(anonymous)'}`
-  if (!def || typeof def !== 'object') return { ok: false, errors: [`[vet${where}] 定义不是对象`], warnings: [] }
+  // 累积一条反馈；message 带 [vet] 前缀（与旧 errors/warnings 文本一致，向后兼容）
+  const add = (severity, code, field, message, hint = '') => {
+    const item = { severity, code, field, message: `[vet${where}] ${message}`, hint }
+    feedback.push(item)
+    ;(severity === 'error' ? errors : warnings).push(item.message)
+  }
+  if (!def || typeof def !== 'object') {
+    add('error', 'not-object', 'def', '定义不是对象')
+    return { ok: false, errors, warnings, feedback }
+  }
   // 1) 必填字段
-  if (typeof def.name !== 'string' || !def.name.trim()) errors.push(`[vet${where}] 缺少 name`)
-  else if (!/^[a-z][a-z0-9_]*$/.test(def.name)) errors.push(`[vet${where}] name 非法（须 snake_case: ${def.name}）`)
-  if (typeof def.description !== 'string' || !def.description.trim()) warnings.push(`[vet${where}] 缺少 description（自动匹配不可用）`)
-  if (!def.parameters || typeof def.parameters !== 'object') errors.push(`[vet${where}] 缺少 parameters`)
-  else {
-    // 2) JSON Schema 规范：required 必须顶层数组；属性级 required 非法（provider 拒绝）
-    if (def.parameters.type !== 'object') warnings.push(`[vet${where}] parameters.type 应为 'object'`)
-    const props = def.parameters.properties ?? {}
+  if (typeof def.name !== 'string' || !def.name.trim()) {
+    add('error', 'missing-name', 'name', '缺少 name', 'name 须为字符串，如 days_between')
+  } else if (!/^[a-z][a-z0-9_]*$/.test(def.name)) {
+    add('error', 'bad-name', 'name', `name 非法（须 snake_case: ${def.name}）`, '只允许小写字母开头 + 小写字母/数字/下划线')
+  }
+  if (typeof def.description !== 'string' || !def.description.trim()) {
+    add('warning', 'missing-desc', 'description', '缺少 description（自动匹配不可用）', '一句话描述会披露在名录、用于自动匹配')
+  }
+  // 2) parameters：先归一化扁平形式，再按规范 JSON Schema 检查
+  if (!def.parameters || typeof def.parameters !== 'object') {
+    add('error', 'missing-params', 'parameters', '缺少 parameters', '用 {type:"object",properties:{...},required:[...]} 声明入参')
+  } else {
+    const np = normalizeParameters(def.parameters)
+    if (np.normalized) add('warning', 'flat-params', 'parameters', '扁平 parameters 已自动归一化为 {type:"object",properties,...}', '官方 defineTool 扁平入参形式可自动兼容')
+    const params = np.params
+    if (params.type !== 'object') add('warning', 'params-not-object', 'parameters', 'parameters.type 应为 object', '顶层 type 建议为 "object"')
+    const props = params.properties ?? {}
     for (const [k, v] of Object.entries(props)) {
       if (v && typeof v === 'object' && 'required' in v) {
-        errors.push(`[vet${where}] 参数 ${k} 属性级 required 非法（须移到顶层 required 数组）`)
+        add('error', 'prop-level-required', 'parameters', `参数 ${k} 属性级 required 非法（须移到顶层 required 数组）`, '把 required 从属性里拿出来，放顶层 required 数组')
         break
       }
     }
-    if (def.parameters.required !== undefined) {
-      if (!Array.isArray(def.parameters.required)) errors.push(`[vet${where}] required 必须是数组`)
-      else {
-        for (const r of def.parameters.required) if (!(r in props)) errors.push(`[vet${where}] required 引用未知参数 ${r}`)
-      }
+    if (params.required !== undefined) {
+      if (!Array.isArray(params.required)) add('error', 'bad-required', 'parameters', 'required 必须是数组', 'required 顶层应为字符串数组')
+      else for (const r of params.required) if (!(r in props)) add('error', 'unknown-required', 'parameters', `required 引用未知参数 ${r}`, 'required 里的名字必须出现在 properties 中')
     }
+    const undesc = Object.entries(props).filter(([, v]) => v && typeof v === 'object' && typeof v !== 'function' && !v.description)
+    if (undesc.length) add('warning', 'param-no-desc', 'parameters', `参数缺少 description：${undesc.map(([k]) => k).join(', ')}`, '给每个参数补 description，便于模型与名录理解')
   }
-  if (!def.output || typeof def.output !== 'object') errors.push(`[vet${where}] 缺少 output`)
-  if (typeof def.execute !== 'function') errors.push(`[vet${where}] 缺少 execute 函数`)
-  // 3) 服务访问审查：扫描 execute 源码中的 ctx/agent.ctx/exec 属性访问
+  if (!def.output || typeof def.output !== 'object') {
+    add('error', 'missing-output', 'output', '缺少 output', 'output 至少要有 {schema:{...}}')
+  }
+  if (typeof def.execute !== 'function') {
+    add('error', 'missing-execute', 'execute', '缺少 execute 函数', 'execute 须为 async (args, exec) => ({ ok, ... }) 函数')
+  }
+  // 3) 服务访问审查 + 危险全局拦截（P0 新增）
   if (typeof def.execute === 'function') {
     const src = def.execute.toString()
     const declared = Array.isArray(def.metadata?.injectedServices) ? def.metadata.injectedServices : []
@@ -168,15 +259,34 @@ export function vetTool(def, ctx0 = {}) {
       if (KNOWN_SERVICES.has(prop)) found.add(prop)
     }
     for (const svc of found) {
-      if (declared.includes(svc)) warnings.push(`[vet${where}] 访问服务 ${svc}（已声明 injectedServices，作者负责）`)
-      else errors.push(`[vet${where}] execute 访问未注入服务 ${svc}（agent ctx 默认不可用；须 metadata.injectedServices 显式声明）`)
+      if (declared.includes(svc)) add('warning', 'svc-declared', 'injectedServices', `访问服务 ${svc}（已声明 injectedServices，作者负责）`, '确保运行时该服务已 inject，否则会抛错')
+      else add('error', 'svc-not-injected', 'injectedServices', `execute 访问未注入服务 ${svc}（agent ctx 默认不可用；须 metadata.injectedServices 显式声明）`, `在 metadata.injectedServices 显式声明 ${svc}，或改用对方便注入的服务`)
+    }
+    // 危险全局拦截：register_new_tool（LLM 自制、不可信）→ error 硬拦；扫描路径（维护者可信任带工具）→ warning 提示。
+    const DANGEROUS_GLOB_RE = /\b(require|process|globalThis|child_process|spawnSync?|execSync?|eval|fetch|Function)\b/g
+    const dglob = new Set()
+    for (const m of src.matchAll(DANGEROUS_GLOB_RE)) dglob.add(m[1])
+    if (dglob.size) {
+      const msg = `execute 使用危险全局/内置：${[...dglob].join(', ')}`
+      if (ctx0.registerNew) add('error', 'dangerous-global', 'execute', msg, '不可用 require/process/eval/fetch 等；需要系统能力用 injectedServices 显式注入')
+      else add('warning', 'dangerous-global', 'execute', msg, '若为维护者可信任工具可忽略；LLM 自制工具请用 injectedServices 显式注入')
     }
   }
   // 4) 元数据
   if (def.metadata !== undefined && (typeof def.metadata !== 'object' || Array.isArray(def.metadata))) {
-    errors.push(`[vet${where}] metadata 必须是对象`)
+    add('error', 'bad-metadata', 'metadata', 'metadata 必须是对象', 'metadata 用于 triggerKeywords/smoke/injectedServices 等')
   }
-  return { ok: errors.length === 0, errors, warnings }
+  // 5) 触发词质量提示（避免单字误匹配 / 不利于自动匹配）
+  if (def.metadata && Array.isArray(def.metadata.triggerKeywords)) {
+    for (const tk of def.metadata.triggerKeywords) {
+      if (typeof tk === 'string' && tk.length < 2) add('warning', 'trigger-too-generic', 'triggerKeywords', `触发词过泛：${tk}`, '触发词建议≥2 字，避免单字符误匹配')
+    }
+  }
+  // 6) 冒烟声明提示（无 smoke 则无执行级试跑；仅靠静态审查把关）
+  if (def.metadata && !def.metadata.smoke && !(typeof def.smokeTest === 'function')) {
+    add('warning', 'no-smoke', 'metadata.smoke', '未声明 smoke 冒烟参数（无执行级试跑，仅靠静态审查把关）', '建议在 metadata.smoke 放一份合法入参，入库时真实试跑一次')
+  }
+  return { ok: errors.length === 0, errors, warnings, feedback }
 }
 
 // ===================== 冒烟测试（新工具“测试通过才加入”，仅在入库时执行一次） =====================
@@ -274,6 +384,7 @@ export async function apply(ctx, config) {
   // 收集本插件注册的监听器/卸载器，apply 返回前统一 ctx.on('dispose') 卸载
   const disposers = []
   let catalogGlobalRegistered = false // 全局名录 section 降级注册去重
+  let authoringGlobalRegistered = false // 全局 authoring section 降级注册去重
 
   // ===================== 动态导入 hooks（Windows 安全用 pathToFileURL） =====================
   const [matchMod, lifecycleMod] = await Promise.all([
@@ -523,19 +634,21 @@ export async function apply(ctx, config) {
       name: 'register_new_tool',
       description:
         '现场创造一个新工具并自动入库（Standard ToolKit）。' +
-        '传入工具定义（execute 为函数源码字符串），经规范审查+入库冒烟通过后，' +
-        '自动分类写入 toolbox/ 持久化，并立即注册到当前会话可用；' +
-        '下次会话启动自动扫描入库，同类场景可自动匹配加载。',
+        '两种入口：a) 直接传完整定义（execute 为函数源码字符串）；' +
+        'b) 传 intent 一句话意图 → 自动生成可过审的骨架（dryRun 迭代后再落盘）。' +
+        '经规范审查+入库冒烟通过后，自动分类写入 toolbox/ 持久化并注册到当前会话；' +
+        '默认 dryRun:false 直接入库。失败返回结构化 feedback 供你自我修复；dryRun:true 只试制不落盘。',
       parameters: {
         type: 'object',
         properties: {
-          name: { type: 'string', description: '工具名（snake_case，如 calculator）' },
-          description: { type: 'string', description: '一句话说明（名录披露与自动匹配用）' },
-          parameters: { type: 'object', description: '入参 JSON Schema（{type, properties, required}）' },
+          name: { type: 'string', description: '工具名（snake_case，如 calculator）；缺省用 intent 派生' },
+          description: { type: 'string', description: '一句话说明（名录披露与自动匹配用）；缺省用 intent' },
+          intent: { type: 'string', description: '一句话意图（有 execute 时忽略）；用它自动生成可过审骨架：name/描述/参数/execute stub' },
+          parameters: { type: 'object', description: '入参 JSON Schema（{type, properties, required}）；兼容官方扁平形式 {p:{type}}，自动归一化' },
           output: { type: 'object', description: '输出定义（{schema, render?}），缺省宽松 schema' },
           execute: {
             type: 'string',
-            description: 'execute 函数源码字符串，形如 async (args, exec) => { ... }，须返回 {ok, ...}',
+            description: 'execute 函数源码字符串，形如 async (args, exec) => { ... }，须返回 {ok, ...}；缺省用 intent 生成 stub',
           },
           category: {
             type: 'string',
@@ -551,8 +664,9 @@ export async function apply(ctx, config) {
             items: { type: 'string' },
             description: 'execute 访问的 agent ctx 服务白名单（如 web/fs/bash）',
           },
+          dryRun: { type: 'boolean', description: 'true=仅试制：跑审查+冒烟并返回 draft/feedback，不写盘不入库不注册；用于落盘前迭代' },
         },
-        required: ['name', 'execute'],
+        required: [],
         additionalProperties: false,
       },
       output: {
@@ -567,9 +681,38 @@ export async function apply(ctx, config) {
             registered: { type: 'boolean' },
             reason: { type: 'string' },
             errors: { type: 'array', items: { type: 'string' } },
+            dryRun: { type: 'boolean' },
+            conflict: { type: 'boolean' },
+            draft: { type: 'string' },
+            warnings: { type: 'array', items: { type: 'string' } },
+            feedback: {
+              type: 'array',
+              items: {
+                type: 'object',
+                additionalProperties: false,
+                properties: {
+                  severity: { type: 'string' },
+                  code: { type: 'string' },
+                  field: { type: 'string' },
+                  message: { type: 'string' },
+                  hint: { type: 'string' },
+                },
+              },
+            },
           },
         },
         render(args, value) {
+          if (value.ok && value.dryRun) {
+            return [
+              {
+                type: 'text',
+                text:
+                  `工具 ${value.name} 试制通过（dryRun，未落盘）。分类=${value.category}。` +
+                  (value.conflict ? ' ⚠️ 该名字已存在暂存区，落盘前请改名。' : '') +
+                  ` 要正式入库，去掉 dryRun 再调一次即可。\n——草案——\n${value.draft ?? ''}`,
+              },
+            ]
+          }
           if (value.ok) {
             const where = value.category ? `（${value.category}/${value.name}.js）` : ''
             return [
@@ -579,21 +722,46 @@ export async function apply(ctx, config) {
               },
             ]
           }
-          return [{ type: 'text', text: `工具注册失败：${value.reason ?? (value.errors ?? []).join('; ')}` }]
+          const lines = [`工具注册失败：${value.reason ?? ''}`]
+          for (const f of value.feedback ?? []) {
+            lines.push(`- [${f.severity}] ${f.field}: ${f.message}${f.hint ? ` → ${f.hint}` : ''}`)
+          }
+          if (lines.length === 1 && (value.errors ?? []).length) lines.push(...value.errors.map((e) => `- ${e}`))
+          return [{ type: 'text', text: lines.join('\n') }]
         },
       },
       async execute(args, exec) {
         const owningAgent = exec?.agent
         if (!owningAgent) return { ok: false, reason: 'register_new_tool requires an owning agent session' }
-        const name = String(args?.name ?? '').trim()
-        const executeSrc = String(args?.execute ?? '').trim()
+        const dryRun = args?.dryRun === true
+        const intent = String(args?.intent ?? '').trim()
+
+        // 0) 决定 name / execute / 描述来源：显式传参优先；否则用 intent 自动生成可过审骨架
+        let name = String(args?.name ?? '').trim()
+        let executeString = String(args?.execute ?? '').trim()
+        let descriptionStr = String(args?.description ?? '').trim()
+        let parametersArg = args?.parameters && typeof args.parameters === 'object' ? args.parameters : undefined
+        let outputArg = args?.output && typeof args.output === 'object' ? args.output : undefined
+        if (!executeString) {
+          if (!intent) return { ok: false, reason: 'execute 源码不能为空（或提供 intent 自动生成骨架）' }
+          const sc = scaffoldFromIntent(intent, {
+            name: name || undefined,
+            description: descriptionStr || undefined,
+            parameters: parametersArg,
+            output: outputArg,
+          })
+          name = sc.name
+          descriptionStr = sc.description
+          parametersArg = sc.parameters
+          outputArg = sc.output
+          executeString = sc.execute
+        }
         if (!name) return { ok: false, reason: 'name 不能为空' }
-        if (!executeSrc) return { ok: false, reason: 'execute 源码不能为空' }
 
         // 1) 解析 execute 源码 → 函数
         let executeFn
         try {
-          executeFn = toAsyncFunction(executeSrc)
+          executeFn = toAsyncFunction(executeString)
         } catch (e) {
           return { ok: false, name, reason: `execute 源码无法解析为函数：${e instanceof Error ? e.message : e}` }
         }
@@ -610,8 +778,8 @@ export async function apply(ctx, config) {
         //      async 函数会返回 Promise，被判为 non-lossless JSON（INVALID_TOOL_OUTPUT）。
         //      故 render 传字符串时用普通 Function 构造器解析为同步 (args, value) => ContentBlock[]；缺省宽松 schema。
         const rawOutput =
-          args?.output && typeof args.output === 'object'
-            ? args.output
+          outputArg && typeof outputArg === 'object'
+            ? outputArg
             : { schema: { type: 'object', additionalProperties: true, properties: {} } }
         let output = rawOutput
         if (rawOutput && typeof rawOutput.render === 'string') {
@@ -622,37 +790,79 @@ export async function apply(ctx, config) {
             return { ok: false, name, reason: `output.render 字符串无法解析为函数：${e instanceof Error ? e.message : e}` }
           }
         }
+        // 2.2) parameters 归一化：兼容官方 defineTool 扁平形式 → 规范 JSON Schema（自动包 type:object/properties）
+        const np = normalizeParameters(
+          parametersArg && typeof parametersArg === 'object'
+            ? parametersArg
+            : { type: 'object', properties: {}, additionalProperties: false },
+        )
+        if (np.normalized) logger.info(`[standard-toolkit] register_new_tool:${name} 扁平 parameters 已自动归一化`)
         const def = {
           name,
-          description: String(args?.description ?? '').trim() || `${name}（register_new_tool 现场创建）`,
-          parameters:
-            args?.parameters && typeof args.parameters === 'object'
-              ? args.parameters
-              : { type: 'object', properties: {}, additionalProperties: false },
+          description: descriptionStr || `${name}（register_new_tool 现场创建）`,
+          parameters: np.params,
           output,
           execute: executeFn,
           metadata,
         }
 
-        // 3) 规范审查（vetTool：必填字段 + JSON Schema + 服务访问白名单）
-        const vet = vetTool(def, { path: `register_new_tool:${name}`, category: args?.category })
-        if (!vet.ok) {
-          return { ok: false, name, reason: `未通过规范审查（${vet.errors.length} 项）`, errors: vet.errors }
-        }
+        // 3) 规范审查（vetTool：必填字段 + JSON Schema + 服务访问 + 危险全局拦截；registerNew=LLM 自制路径从严）
+        const vet = vetTool(def, { path: `register_new_tool:${name}`, category: args?.category, registerNew: true })
 
         // 4) 入库冒烟（smokeTest 自检 + metadata.smoke 执行级试跑，通过才入库）
         const smoke = await runStashSmoke(def, metadata)
-        if (!smoke.ok) {
-          return { ok: false, name, reason: `未通过入库冒烟：${smoke.reason}` }
+
+        // —— 失败/需修改：返回结构化 feedback（可自修复），dryRun 额外附草案 ——
+        if (!vet.ok || !smoke.ok) {
+          const feedback = (vet.feedback ?? []).map((f) => ({
+            severity: f.severity,
+            code: f.code,
+            field: f.field,
+            message: f.message,
+            hint: f.hint,
+          }))
+          if (vet.ok && smoke.ok === false) {
+            feedback.push({
+              severity: 'error',
+              code: 'smoke-failed',
+              field: 'metadata.smoke',
+              message: `入库冒烟失败：${smoke.reason}`,
+              hint: '检查 execute 是否正确处理 smoke 参数并返回 {ok:true}',
+            })
+          }
+          const out = {
+            ok: false,
+            name,
+            reason: !vet.ok ? `未通过规范审查（${vet.errors.length} 项）` : `未通过入库冒烟：${smoke.reason}`,
+            errors: vet.ok ? [] : vet.errors,
+            feedback,
+          }
+          if (dryRun) out.draft = serializeDef(def)
+          return out
         }
 
-        // 5) 命名冲突拦截（与 scanToolbox 同规则，防 load_tool 语义混乱）
+        // 5) dryRun 试制：审查+冒烟通过，但不写盘、不入库、不注册（落盘前的“人审核”闸门）
+        const category = inferCategory(name, args?.category)
+        if (dryRun) {
+          return {
+            ok: true,
+            name,
+            category,
+            dryRun: true,
+            registered: false,
+            draft: serializeDef(def),
+            warnings: vet.warnings ?? [],
+            feedback: vet.feedback ?? [],
+            conflict: byName.has(name),
+          }
+        }
+
+        // 6) 命名冲突拦截（真实入库时；与 scanToolbox 同规则）
         if (byName.has(name)) {
           return { ok: false, name, reason: `工具名 ${name} 已存在于暂存区（请换名，或先删除 toolbox 中旧定义）` }
         }
 
-        // 6) 自动分类 + 写盘持久化 + 入暂存区 + 会话注册
-        const category = inferCategory(name, args?.category)
+        // 7) 写盘持久化 + 入暂存区 + 会话注册（分类在第 5 步已推断）
         try {
           const dir = join(TOOLBOX_DIR, category)
           await mkdir(dir, { recursive: true })
@@ -708,6 +918,26 @@ export async function apply(ctx, config) {
       }
     } catch (e) {
       logger.warn(`[standard-toolkit] 会话 ${id} 注入工具名录失败：${e instanceof Error ? e.message : e}`)
+    }
+
+    // 3.5) 注入新工具制作指引（极简；完整规范按需读 skills/tool-authoring/SKILL.md）
+    try {
+      const section = {
+        name: 'standard-toolkit:authoring',
+        order: 1001,
+        text: () =>
+          '[Standard ToolKit 新工具制作] 需要现场造工具时：推荐先 register_new_tool({ intent: 一句话意图, dryRun: true }) 拿骨架与反馈，补齐 execute/parameters/smoke 后去掉 dryRun 落盘。完整规范与范例见 skills/tool-authoring/SKILL.md（可 read 读取）。',
+      }
+      let authoringDisposer = null
+      if (agentCtx.systemPrompt && typeof agentCtx.systemPrompt.section === 'function') {
+        authoringDisposer = agentCtx.systemPrompt.section(section)
+      } else if (ctx.systemPrompt && typeof ctx.systemPrompt.section === 'function' && !authoringGlobalRegistered) {
+        authoringDisposer = ctx.systemPrompt.section(section)
+        authoringGlobalRegistered = true
+      }
+      if (typeof authoringDisposer === 'function') rec.registered.add(authoringDisposer)
+    } catch (e) {
+      logger.warn(`[standard-toolkit] 会话 ${id} 注入新工具制作指引失败：${e instanceof Error ? e.message : e}`)
     }
 
     sessionSetup.set(id, setup)

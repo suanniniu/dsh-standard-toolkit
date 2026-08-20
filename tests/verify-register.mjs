@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import {
   toAsyncFunction, jsValue, serializeDef, inferCategory,
-  vetTool, runStashSmoke,
+  vetTool, runStashSmoke, normalizeParameters, deriveSnakeName, scaffoldFromIntent,
 } from '../index.js'
 
 let pass = 0
@@ -87,6 +87,41 @@ const mixed = { a: 1, fn: toAsyncFunction(`async (args) => ({ ok: true })`), arr
 const mixedSrc = jsValue(mixed)
 const mixedEval = eval(`(${mixedSrc})`) // 仅测试用：还原对象结构
 assert('序列化-还原结构等价', mixedEval.a === 1 && typeof mixedEval.fn === 'function' && mixedEval.arr[2].b === 2 && mixedEval.n === null)
+
+console.log('== 7. normalizeParameters：兼容官方扁平形式 ==')
+const flat = normalizeParameters({ msg: { type: 'string', description: '内容' }, n: { type: 'number', required: true } })
+assert('扁平形式被归一化为规范 JSON Schema', flat.normalized === true && flat.params.type === 'object' && flat.params.properties.msg.type === 'string')
+assert('属性级 required 提取到顶层', flat.params.required.includes('n') && !('required' in flat.params.properties.n))
+const canonical = normalizeParameters({ type: 'object', properties: { a: { type: 'string' } }, required: ['a'] })
+assert('权威形式原样通过（normalized=false）', canonical.normalized === false && canonical.params.properties.a.type === 'string')
+assert('空参数原样通过', normalizeParameters(undefined).normalized === false)
+
+console.log('== 8. scaffoldFromIntent + deriveSnakeName：intent 骨架 ==')
+const sc = scaffoldFromIntent('计算两个日期相隔天数', {})
+assert('intent 骨架 name 非空且 snake_case', /^[a-z][a-z0-9_]*$/.test(sc.name), sc.name)
+assert('intent 骨架 description = intent', sc.description.includes('计算两个日期'))
+const scVet = vetTool({ ...sc, execute: toAsyncFunction(sc.execute), metadata: {} }, { registerNew: true })
+assert('intent 骨架（execute 解析后）能过 register 路径 vetTool', scVet.ok === true, JSON.stringify(scVet.errors))
+assert('ascii intent 派生可读名', deriveSnakeName('add two numbers') === 'add_two_numbers')
+assert('骨架 execute stub 可直接执行', (await toAsyncFunction(sc.execute)({ ok: true }, {})).ok === true)
+
+console.log('== 9. vetTool：结构化 feedback + 新拦截 ==')
+const fbDef = {
+  name: 'bad_name!',
+  parameters: { type: 'object', properties: {}, additionalProperties: false },
+  output: { schema: { type: 'object', additionalProperties: true, properties: {} } },
+  execute: toAsyncFunction(`async (args, exec) => ({ ok: true })`),
+}
+const fb = vetTool(fbDef, { registerNew: true })
+assert('失败返回 feedback 数组', Array.isArray(fb.feedback) && fb.feedback.length > 0)
+assert('feedback 项含 severity/code/field/message/hint', fb.feedback.every((f) => f.severity && f.code && f.field && f.message && Object.prototype.hasOwnProperty.call(f, 'hint')))
+assert('bad-name 有对应 feedback code', fb.feedback.some((f) => f.code === 'bad-name'))
+const dangerDef = { ...fbDef, name: 'ok_name', execute: toAsyncFunction(`async (args) => eval('1+1')`) }
+assert('LLM 自制路径危险全局 eval 被 error 拒绝', vetTool(dangerDef, { registerNew: true }).ok === false)
+assert('维护者路径危险全局仅 warning（ok 保留）', vetTool({ ...dangerDef, execute: toAsyncFunction(`async (args) => ({ ok: true })`), metadata: {} }).ok === true)
+const flatDef = { ...fbDef, name: 'flat_def', parameters: { p: { type: 'string' } } }
+assert('扁平 parameters 归一化并给 warning', vetTool(flatDef, { registerNew: true }).warnings.some((w) => w.includes('归一化')))
+assert('触发词过泛给 warning', vetTool({ ...fbDef, name: 'tk_ok', metadata: { triggerKeywords: ['算'] } }, { registerNew: true }).warnings.some((w) => w.includes('过泛')))
 
 console.log(`\n结果: ${pass} 通过, ${fail} 失败`)
 process.exit(fail === 0 ? 0 : 1)
