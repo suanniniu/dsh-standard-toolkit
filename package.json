@@ -21,14 +21,17 @@
   "files": [
     "index.js",
     "hooks/",
+    "skills/",
     "toolbox/",
+    "!toolbox/media/bili_summary.js",
     "vendor/",
     "docs/",
     "README.md",
     "LICENSE"
   ],
   "scripts": {
-    "test": "node tests/verify.mjs && node tests/verify-register.mjs && node tests/demo-closed-loop.mjs"
+    "test": "node tests/verify.mjs && node tests/verify-register.mjs && node tests/verify-live.mjs && node tests/demo-closed-loop.mjs",
+    "prepack": "node scripts/prepack-check.mjs"
   },
   "engines": {
     "node": ">=18"
