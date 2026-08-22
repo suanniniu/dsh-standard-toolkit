@@ -91,6 +91,21 @@ cd dsh-standard-toolkit && npm test   # 或 node tests/verify.mjs
 - `verify-live.mjs`：真机路径——挂载真实插件 apply 驱动会话，直接调用真实 `register_new_tool.execute`
 - `demo-closed-loop.mjs`：会话A自制 → 会话B自动匹配 → 调用端到端演示
 
+## 更新日志
+
+### v1.1.0（2026-08-23）
+- **B站画像插件意图词接入**：为外部扩展插件 `bili_login` / `bili_profiler` / `bili_recommend` 增补中文意图词（B站登录 / 画像分析 / 推荐视频等），与工具名一并进入雷达索引
+- **强触发词机制**：新增 `GLOBAL_STRONG_HINTS` 低歧义意图词表——命中 1 词即 pre-step 自动加载（仅注册可见性，不执行）；偏泛词（深挖 / MBTI / 推荐视频 / 扫码登录）降级到关键词提示表，需 ≥2 词命中才触发，控制误触发
+- **本地工具管理**：新增本地专用工具 `toolbox/custom/med_ppt.js`（医学 PPT 生成，本机 python-pptx 环境依赖），与 `bili_summary.js` 同样例：不进公开仓库、不进 npm 包（.gitignore + files 白名单双重排除），本机照常加载
+
+### v1.0.2（2026-08-19）
+- npm 发包通道修复（prepack-check 发版守卫、files 白名单校验），`npm test` 全绿（37+32+25+demo）
+- v2.6：`register_new_tool` 增强——intent 骨架 / 扁平 schema 归一化 / dryRun 闸门 / 结构化 feedback / 危险全局拦截；新增作者指南 SKILL `skills/tool-authoring`
+
+### v1.0.1（2026-08-17）
+- 修复 repository 元数据（清除 npm init 模板占位残留），补 license/repository/homepage
+- 本地专用工具 `bili_summary.js` 移出公开仓库
+
 ## 文档
 
 - 使用说明书：[dsh-standard-toolkit-使用说明书](docs/使用说明书.md)
