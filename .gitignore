@@ -27,3 +27,4 @@ config/
 
 # 本地专用工具(不进公开仓库)
 toolbox/media/bili_summary.js
+toolbox/custom/med_ppt.js

@@ -1,6 +1,6 @@
 {
   "name": "dsh-standard-toolkit",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "dsh 标准工具插件（Standard ToolKit）：工具管家。平时工具不占位，会话中按需自动匹配加载，用完自动收走。含暂存区、雷达索引、白名单遮罩、load_tool / register_new_tool、pre-step 自动匹配、会话生命周期管理。",
   "license": "MIT",
   "repository": {
@@ -24,6 +24,7 @@
     "skills/",
     "toolbox/",
     "!toolbox/media/bili_summary.js",
+    "!toolbox/custom/med_ppt.js",
     "vendor/",
     "docs/",
     "README.md",

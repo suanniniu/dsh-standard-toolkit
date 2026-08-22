@@ -493,6 +493,19 @@ export async function apply(ctx, config) {
     pwsh: ['powershell', 'ps1', '执行脚本', 'PowerShell'],
     skill: ['技能', '加载技能', 'skill'],
     goal: ['目标', 'goal'],
+    // —— B站画像插件（bilibili-profiler）中文意图词（2026-08-23 增补）——
+    bili_login: ['B站登录', '扫码登录', 'B站扫码', '登录B站', 'B站授权', '登录状态'],
+    bili_profiler: ['B站画像', '画像分析', 'B站分析', '分析性格', '性格分析', '我的性格', '深挖', '观看行为', 'MBTI', '行为洞察', 'B站数据'],
+    bili_recommend: ['推荐视频', '视频推荐', 'B站推荐', '推荐B站', '推荐几个视频', 'B站视频', '看点什么', '现在适合看'],
+  }
+  // 2026-08-23 增补：强触发词（命中 1 词即 pre-step 自动加载；仅加载到会话，不执行）。
+  // 适用场景：用户大概率不点名工具名、但意图单一明确的扩展工具（如 B站画像类）。
+  // 注意：自动加载是无副作用的可见性注册，真正执行仍由模型决策，误触发代价极低。
+  // 收紧（2026-08-23 二次修订）：只保留低歧义意图词；偏泛词（深挖/MBTI/推荐视频/视频推荐/扫码登录）降级到 GLOBAL_KEYWORD_HINTS（≥2 词命中才触发）。
+  const GLOBAL_STRONG_HINTS = {
+    bili_login: ['B站登录', '登录B站', 'B站授权'],
+    bili_profiler: ['B站画像', '画像分析', '我的性格', '分析性格', '深挖一下'],
+    bili_recommend: ['B站推荐', 'B站视频', '现在适合看'],
   }
   const globalIndex = new Map()
   const globalSchemas = new Map() // name -> 全局注册表完整 schema（名录描述用）
@@ -511,7 +524,7 @@ export async function apply(ctx, config) {
           source: 'global',
           type: typeOfTool(s.name),
           metadata: {
-            strongKeywords: [s.name],
+            strongKeywords: [s.name, ...(GLOBAL_STRONG_HINTS[s.name] ?? [])],
             triggerKeywords: GLOBAL_KEYWORD_HINTS[s.name] ?? [],
           },
         })
