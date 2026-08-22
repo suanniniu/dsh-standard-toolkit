@@ -22,6 +22,8 @@ dsh 生态默认只向模型暴露极简工具集，扩展工具全量启用又�
 
 ## 快速开始（clone 即插即用）
 
+> **发布策略（v1.1.0 起）**：npm 包仅含**插件核**（index.js 框架 + skills/ + vendor/ + docs/）——工具（toolbox/）是独立资产，不随插件发布。工具来源：克隆本仓库自带开源工具集，或用 `register_new_tool` 现场造工具自动入库。
+
 ```bash
 git clone https://github.com/<you>/dsh-standard-toolkit
 cd dsh-standard-toolkit
@@ -93,10 +95,15 @@ cd dsh-standard-toolkit && npm test   # 或 node tests/verify.mjs
 
 ## 更新日志
 
+### v1.1.1（2026-08-23）
+- **发布策略修正（工具与插件解耦执行）**：npm 包仅含插件核（index.js + skills/ + vendor/ + docs/），`toolbox/` 不随包发布；prepack-check 守卫反向断言（files 不得含 toolbox/）
+- **说明**：v1.1.0 初版误将 toolbox 一并打包发布；因发布 token 无 2FA 权限，registry 上 1.1.0（含工具版）无法撤回，以 1.1.1 修正。安装请使用 `npm i dsh-standard-toolkit@1.1.1`；1.1.0 仅本机自测使用
+
 ### v1.1.0（2026-08-23）
 - **B站画像插件意图词接入**：为外部扩展插件 `bili_login` / `bili_profiler` / `bili_recommend` 增补中文意图词（B站登录 / 画像分析 / 推荐视频等），与工具名一并进入雷达索引
 - **强触发词机制**：新增 `GLOBAL_STRONG_HINTS` 低歧义意图词表——命中 1 词即 pre-step 自动加载（仅注册可见性，不执行）；偏泛词（深挖 / MBTI / 推荐视频 / 扫码登录）降级到关键词提示表，需 ≥2 词命中才触发，控制误触发
 - **本地工具管理**：新增本地专用工具 `toolbox/custom/med_ppt.js`（医学 PPT 生成，本机 python-pptx 环境依赖），与 `bili_summary.js` 同样例：不进公开仓库、不进 npm 包（.gitignore + files 白名单双重排除），本机照常加载
+- **发布策略调整（工具与插件解耦）**：npm 包改为仅含插件核（index.js + skills/ + vendor/ + docs/），`toolbox/` 不再随包发布——工具是独立资产（含本机专用工具与个人环境依赖），不混入公开插件包；prepack-check 守卫同步反转（断言 files 不得包含 toolbox/）
 
 ### v1.0.2（2026-08-19）
 - npm 发包通道修复（prepack-check 发版守卫、files 白名单校验），`npm test` 全绿（37+32+25+demo）
